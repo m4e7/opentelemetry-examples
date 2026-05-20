@@ -24,20 +24,25 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
  * Example HTTP client that drives the GoodMem getting-started workflow through the example server.
  *
- * <p>Call flow:
+ * <p>Each step calls a distinct example-server endpoint that maps 1-to-1 to a GoodMem REST
+ * endpoint:
  * <ol>
- *   <li>{@code GET /goodmem/setup} – registers embedder, space, and LLM; captures their UUIDs.
- *   <li>{@code POST /goodmem/ingest?spaceId=UUID} – ingests a sample memory.
- *   <li>{@code GET /goodmem/search?spaceId=UUID&q=...} – retrieves semantically similar content.
+ *   <li>{@code POST /goodmem/embedders} → GoodMem {@code POST /v1/embedders}
+ *   <li>{@code POST /goodmem/spaces} → GoodMem {@code POST /v1/spaces}
+ *   <li>{@code POST /goodmem/llms} → GoodMem {@code POST /v1/llms}
+ *   <li>{@code POST /goodmem/memories?spaceId=UUID} → GoodMem {@code POST /v1/memories}
+ *   <li>{@code GET /goodmem/memories/retrieve?spaceId=UUID&q=...} → GoodMem
+ *       {@code GET /v1/memories:retrieve}
  * </ol>
  *
- * <p>Each outbound request carries a W3C {@code traceparent} header, so all spans throughout the
- * chain (client → example server → GoodMem server) share a single trace ID.
+ * <p>All five calls share a single parent {@code goodmem-workflow} CLIENT span, so every span in
+ * the chain (client → example server → GoodMem server) carries the same trace ID.
  *
  * <p>The client also keeps the original {@code GET /} call so the basic echo demo still works.
  */
@@ -92,44 +97,68 @@ public final class HttpClient {
   // ---------------------------------------------------------------------------
 
   /**
-   * Runs the complete GoodMem getting-started workflow in a single parent CLIENT span.
+   * Runs the complete GoodMem getting-started workflow in a single parent CLIENT span, calling
+   * each example-server endpoint individually so every GoodMem operation gets its own span.
    *
    * <p>All spans produced inside (server spans, GoodMem spans) share this span's trace ID,
-   * demonstrating end-to-end trace context propagation.
+   * demonstrating end-to-end trace context propagation across five distinct hops.
    */
   void runGoodmemWorkflow() {
     Span workflowSpan =
         tracer.spanBuilder("goodmem-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = workflowSpan.makeCurrent()) {
 
-      // 1. Setup: create embedder, space, and LLM
-      System.out.println("[workflow] Step 1 – setup (create embedder + space + LLM)");
-      String setupBody = callGet("/goodmem/setup", workflowSpan);
-      if (setupBody == null) return;
+      // Step 1 – POST /goodmem/embedders  →  GoodMem POST /v1/embedders
+      System.out.println("[workflow] Step 1 – create embedder");
+      String embedderBody = callPost("/goodmem/embedders", "", workflowSpan);
+      if (embedderBody == null) return;
+      String embedderId = JSON.readTree(embedderBody).path("embedderId").asText(null);
+      if (embedderId == null || embedderId.isBlank()) {
+        fail(workflowSpan, "createEmbedder response missing embedderId: " + embedderBody);
+        return;
+      }
+      System.out.println("[workflow] embedderId=" + embedderId);
 
-      JsonNode setupResult = JSON.readTree(setupBody);
-      String spaceId = setupResult.path("spaceId").asText(null);
+      // Step 2 – POST /goodmem/spaces  →  GoodMem POST /v1/spaces
+      System.out.println("[workflow] Step 2 – create space");
+      String spacesBody = callPost(
+          "/goodmem/spaces",
+          JSON.writeValueAsString(Map.of("embedderId", embedderId)),
+          workflowSpan);
+      if (spacesBody == null) return;
+      String spaceId = JSON.readTree(spacesBody).path("spaceId").asText(null);
       if (spaceId == null || spaceId.isBlank()) {
-        workflowSpan.setStatus(StatusCode.ERROR, "setup response missing spaceId");
-        System.err.println("[workflow] setup failed: " + setupBody);
+        fail(workflowSpan, "createSpace response missing spaceId: " + spacesBody);
         return;
       }
       System.out.println("[workflow] spaceId=" + spaceId);
       workflowSpan.setAttribute("goodmem.space.id", spaceId);
 
-      // 2. Ingest: store a sample memory in the space
-      System.out.println("[workflow] Step 2 – ingest sample memory");
-      String ingestBody = callPost("/goodmem/ingest?spaceId=" + spaceId, SAMPLE_TEXT, workflowSpan);
-      if (ingestBody == null) return;
-      System.out.println("[workflow] ingest response: " + ingestBody);
+      // Step 3 – POST /goodmem/llms  →  GoodMem POST /v1/llms
+      System.out.println("[workflow] Step 3 – create LLM");
+      String llmBody = callPost("/goodmem/llms", "", workflowSpan);
+      if (llmBody == null) return;
+      String llmId = JSON.readTree(llmBody).path("llmId").asText(null);
+      if (llmId == null || llmId.isBlank()) {
+        fail(workflowSpan, "createLLM response missing llmId: " + llmBody);
+        return;
+      }
+      System.out.println("[workflow] llmId=" + llmId);
 
-      // 3. Search: semantic query against the space
-      System.out.println("[workflow] Step 3 – search: \"" + SAMPLE_QUERY + "\"");
-      String searchPath =
-          "/goodmem/search?spaceId=" + spaceId + "&q=" + encode(SAMPLE_QUERY);
-      String searchBody = callGet(searchPath, workflowSpan);
-      if (searchBody == null) return;
-      System.out.println("[workflow] search response:\n" + searchBody);
+      // Step 4 – POST /goodmem/memories?spaceId=...  →  GoodMem POST /v1/memories
+      System.out.println("[workflow] Step 4 – ingest memory");
+      String memoryBody = callPost(
+          "/goodmem/memories?spaceId=" + spaceId, SAMPLE_TEXT, workflowSpan);
+      if (memoryBody == null) return;
+      System.out.println("[workflow] memoryId=" + JSON.readTree(memoryBody).path("memoryId").asText());
+
+      // Step 5 – GET /goodmem/memories/retrieve?...  →  GoodMem GET /v1/memories:retrieve
+      System.out.println("[workflow] Step 5 – retrieve: \"" + SAMPLE_QUERY + "\"");
+      String retrievePath =
+          "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(SAMPLE_QUERY);
+      String retrieveBody = callGet(retrievePath, workflowSpan);
+      if (retrieveBody == null) return;
+      System.out.println("[workflow] retrieve response:\n" + retrieveBody);
 
     } catch (IOException e) {
       workflowSpan.setStatus(StatusCode.ERROR, e.getMessage());
@@ -137,6 +166,11 @@ public final class HttpClient {
     } finally {
       workflowSpan.end();
     }
+  }
+
+  private static void fail(Span span, String message) {
+    span.setStatus(StatusCode.ERROR, message);
+    System.err.println("[workflow] " + message);
   }
 
   // ---------------------------------------------------------------------------
@@ -173,8 +207,8 @@ public final class HttpClient {
   }
 
   /**
-   * Issues {@code POST serverUrl+path} with a plain-text body, injects W3C trace context, and
-   * returns the response body, or {@code null} on HTTP error.
+   * Issues {@code POST serverUrl+path} with the given body, injects W3C trace context, and returns
+   * the response body, or {@code null} on HTTP error. An empty body is sent with no Content-Type.
    */
   private String callPost(String path, String body, Span parentSpan) throws IOException {
     URL url = new URL(serverUrl + path);
@@ -185,7 +219,11 @@ public final class HttpClient {
       HttpURLConnection con = (HttpURLConnection) url.openConnection();
       con.setRequestMethod("POST");
       con.setDoOutput(true);
-      con.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+      if (!body.isEmpty()) {
+        boolean isJson = body.trim().startsWith("{") || body.trim().startsWith("[");
+        con.setRequestProperty(
+            "Content-Type", isJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8");
+      }
       injectTraceContext(con);
       try (OutputStream os = con.getOutputStream()) {
         os.write(body.getBytes(StandardCharsets.UTF_8));
