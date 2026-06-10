@@ -80,6 +80,7 @@ public final class HttpServer {
         System.getenv().getOrDefault("GOODMEM_URL", GoodmemProxy.DEFAULT_GOODMEM_URL);
     String goodmemApiKey = requireEnv("GOODMEM_API_KEY");
     String voyageApiKey = requireEnv("VOYAGE_API_KEY");
+    String anthropicApiKey = requireEnv("ANTHROPIC_API_KEY");
 
     GoodmemProxy proxy = new GoodmemProxy(openTelemetry, goodmemUrl, goodmemApiKey);
 
@@ -87,7 +88,7 @@ public final class HttpServer {
     server.createContext("/", new HelloHandler());
     server.createContext("/goodmem/embedders", new CreateEmbedderHandler(proxy, voyageApiKey));
     server.createContext("/goodmem/spaces", new CreateSpaceHandler(proxy));
-    server.createContext("/goodmem/llms", new CreateLLMHandler(proxy, voyageApiKey));
+    server.createContext("/goodmem/llms", new CreateLLMHandler(proxy, anthropicApiKey));
     server.createContext("/goodmem/memories/retrieve", new RetrieveMemoryHandler(proxy));
     // "/goodmem/memories" is registered after "/goodmem/memories/retrieve" so the longer
     // prefix matches first when the JDK dispatcher resolves contexts.
@@ -415,8 +416,14 @@ public final class HttpServer {
   }
 
   /**
-   * Main entry point. Required env vars: {@code GOODMEM_API_KEY}, {@code OPENAI_API_KEY}.
-   * Optional: {@code GOODMEM_URL} (default {@code http://localhost:8080}).
+   * Main entry point. 
+   * 
+   * <p>Required env vars: 
+   * - {@code GOODMEM_API_KEY}
+   * - {@code OPENAI_API_KEY}
+   * 
+   * <p>Optional env vars:
+   * - {@code GOODMEM_URL} (default {@code "http://localhost:8080"}).
    */
   public static void main(String[] args) throws Exception {
     final HttpServer s = new HttpServer();

@@ -5,17 +5,6 @@
 
 package io.opentelemetry.example.http;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import io.opentelemetry.api.OpenTelemetry;
-import io.opentelemetry.api.incubator.propagation.ExtendedContextPropagators;
-import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.api.trace.SpanKind;
-import io.opentelemetry.api.trace.StatusCode;
-import io.opentelemetry.api.trace.Tracer;
-import io.opentelemetry.context.Scope;
-import io.opentelemetry.semconv.HttpAttributes;
-import io.opentelemetry.semconv.UrlAttributes;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -29,6 +18,18 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.incubator.propagation.ExtendedContextPropagators;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.semconv.HttpAttributes;
+import io.opentelemetry.semconv.UrlAttributes;
 
 /**
  * Example HTTP client that drives the GoodMem getting-started workflow through the example server.
@@ -57,29 +58,86 @@ public final class HttpClient {
   private static final ObjectMapper JSON = new ObjectMapper();
   private final String serverUrl;
 
-  private static final List<String> PDF_PATHS = List.of(
-      "/home/mogab/Downloads/1603.09320v4.pdf",
-      "/home/mogab/Downloads/1911.05722v3.pdf",
-      "/home/mogab/Downloads/2112.09118v4.pdf",
-      "/home/mogab/Downloads/2310.09497v2.pdf",
-      "/home/mogab/Downloads/2406.12045v1.pdf",
-      "/home/mogab/Downloads/2504.11468v1.pdf",
-      "/home/mogab/Downloads/2505.02466v1.pdf",
-      "/home/mogab/Downloads/2506.08276v2.pdf",
-      "/home/mogab/Downloads/2508.06600v1.pdf",
-      "/home/mogab/Downloads/2601.20789v3.pdf",
-      "/home/mogab/Downloads/2603.04384v3.pdf",
-      "/home/mogab/Downloads/2603.10165v1.pdf",
-      "/home/mogab/Downloads/2603.15031v1.pdf",
-      "/home/mogab/Downloads/2603.20278v1.pdf",
-      "/home/mogab/Downloads/2603.28052v1.pdf",
-      "/home/mogab/Downloads/2604.02268v2.pdf",
-      "/home/mogab/Downloads/2605.06944v2.pdf"
+  record ResearchPaper(
+    String pdfPath,
+    String title,
+    String contributionName
+  ) { }
+
+  private static final List<ResearchPaper> PDF_PATHS = List.of(
+      new ResearchPaper(
+        "/home/mogab/Downloads/1603.09320v4.pdf", 
+        "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs", 
+        "Hierarchical Navigable Small Worlds"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/1911.05722v3.pdf", 
+        "Momentum Contrast for Unsupervised Visual Representation Learning", 
+        "Momentum Contrast (MoCo)"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2112.09118v4.pdf", 
+        "Unsupervised Dense Information Retrieval with Contrastive Learning", 
+        "dense retriever training with contrastive learning"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2310.09497v2.pdf", 
+        "A Setwise Approach for Effective and Highly Efficient Zero-shot Ranking with Large Language Models", 
+        "the Setwise prompting approach"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2406.12045v1.pdf", 
+        "τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains", 
+        "the tau-bench benchmark"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2504.11468v1.pdf", 
+        "SFT or RL? An Early Investigation into Training R1-Like Reasoning Large Vision-Language Models", 
+        "VLAA-Thinking"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2505.02466v1.pdf", 
+        "Tevatron 2.0: Unified Document Retrieval Toolkit across Scale, Language, and Modality", 
+        "Tevatron 2.0 and OmniEmbed"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2506.08276v2.pdf", 
+        "LEANN: A LOW-STORAGE OVERHEAD VECTOR INDEX", 
+        "LEANN"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2508.06600v1.pdf", 
+        "BrowseComp-Plus: A More Fair and Transparent Evaluation Benchmark of Deep-Research Agent", 
+        "the BrowseComp-Plus benchmark"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2601.20789v3.pdf", 
+        "SERA: Soft-Verified Efficient Repository Agents", 
+        "SERA (Soft-verified Efficient Repository Agents)"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2603.04384v3.pdf", 
+        "AgentIR: Reasoning-Aware Retrieval for Deep Research Agents", 
+        "Reasoning-aware retrieval and DR-Synth (deep research synthesis)"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2603.10165v1.pdf", 
+        "OpenClaw-RL: Train Any Agent Simply by Talking", 
+        "OpenClaw-RL and Hindsight guided on-policy distillation"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2603.15031v1.pdf", 
+        "ATTENTION RESIDUALS",
+        "Attention residuals (AttnRes) and Block attention residuals (AttnRes)"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2603.20278v1.pdf", 
+        "OpenResearcher: A Fully Open Pipeline for Long-Horizon Deep Research Trajectory Synthesis", 
+        "OpenResearcher"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2603.28052v1.pdf", 
+        "Meta-Harness: End-to-End Optimization of Model Harnesses", 
+        "Meta-Harness"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2604.02268v2.pdf", 
+        "SKILL0: In-Context Agentic Reinforcement Learning for Skill Internalization", 
+        "SKILL0"),
+      new ResearchPaper(
+        "/home/mogab/Downloads/2605.06944v2.pdf", 
+        "AIMIP Phase 1: systematic evaluations of AI weather and climate models", 
+        "the AI weather and climate model intercomparison project (AIMIP)")
   );
 
-  private static final List<String> QUERIES = List.of(
-      "What problem is this paper solving?",
-      "What is the major contribution of this paper?"
+  private static final List<String> QUERY_PATTERNS = List.of(
+      "What problem is the paper \"%s\" solving?",
+      "What is/are the major contribution of the technology: %s?"
   );
 
   HttpClient(String serverUrl) {
@@ -175,10 +233,11 @@ public final class HttpClient {
     } catch (IOException e) {
       workflowSpan.setStatus(StatusCode.ERROR, e.getMessage());
       System.err.println("[workflow] unexpected error: " + e.getMessage());
+      return null;
+    
     } finally {
       workflowSpan.end();
     }
-    return null;
   }
 
   /**
@@ -187,17 +246,17 @@ public final class HttpClient {
    * @param ids IDs produced by {@link #runGoodmemCreateWorkflow()}
    * @param pdfPath absolute path to the PDF file to ingest
    */
-  void runGoodmemMemoryWorkflow(GoodmemIds ids, String pdfPath) {
+  void runGoodmemMemoryWorkflow(GoodmemIds ids, ResearchPaper paper) {
     Span workflowSpan =
         tracer.spanBuilder("goodmem-memory-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = workflowSpan.makeCurrent()) {
 
       String spaceId = ids.spaceIds.get(0);
-      workflowSpan.setAttribute("goodmem.pdf.path", pdfPath);
+      workflowSpan.setAttribute("goodmem.pdf.path", paper.pdfPath);
 
       // Step 4 – POST /goodmem/memories?spaceId=...  →  GoodMem POST /v1/memories
-      System.out.println("[workflow] Step 4 - ingest PDF: " + pdfPath);
-      byte[] pdfBytes = Files.readAllBytes(Path.of(pdfPath));
+      System.out.println("[workflow] Step 4 - ingest PDF: " + paper.pdfPath);
+      byte[] pdfBytes = Files.readAllBytes(Path.of(paper.pdfPath));
       String b64 = Base64.getEncoder().encodeToString(pdfBytes);
       String requestBody = JSON.writeValueAsString(
           Map.of("originalContentB64", b64, "contentType", "application/pdf"));
@@ -207,14 +266,27 @@ public final class HttpClient {
       System.out.println("[workflow] memoryId=" + JSON.readTree(memoryBody).path("memoryId").asText());
 
       // Step 5 – run each query
-      for (String query : QUERIES) {
-        System.out.println("[workflow] Step 5 - retrieve: \"" + query + "\"");
-        String retrievePath =
-            "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(query);
-        String retrieveBody = callGet(retrievePath, workflowSpan);
-        if (retrieveBody == null) return;
-        System.out.println("[workflow] retrieve response:\n" + retrieveBody);
+      String query = String.format(QUERY_PATTERNS.get(0), paper.title);
+      System.out.println("[workflow] Step 5a - retrieve: \n\"" + query + "\"");
+      String retrievePath =
+        "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(query);
+      String retrieveBody = callGet(retrievePath, workflowSpan);
+      if (retrieveBody == null) {
+        System.out.println("[memoryWorkflow] no response received");
+        return;
       }
+      System.out.println("[workflow] retrieve response:\n" + retrieveBody);
+
+      query = String.format(QUERY_PATTERNS.get(1), paper.contributionName);
+      System.out.println("[workflow] Step 5b - retrieve: \n\"" + query + "\"");
+      retrievePath =
+        "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(query);
+      retrieveBody = callGet(retrievePath, workflowSpan);
+      if (retrieveBody == null) {
+        System.out.println("[memoryWorkflow] no response received");
+        return;
+      }
+      System.out.println("[workflow] retrieve response:\n" + retrieveBody);
 
     } catch (IOException e) {
       workflowSpan.setStatus(StatusCode.ERROR, e.getMessage());
@@ -349,43 +421,46 @@ public final class HttpClient {
         System.getenv().getOrDefault("EXAMPLE_SERVER_URL", "http://127.0.0.1:" + HttpServer.PORT);
     HttpClient client = new HttpClient(serverUrl);
 
-    Thread t =
-        new Thread(
-            () -> {
-              // First: one plain hello to confirm basic connectivity
-              try {
-                client.makeHelloRequest();
-              } catch (IOException e) {
-                System.err.println("[hello] failed: " + e.getMessage());
-              }
+    Thread t = new Thread(() -> {
+        // First: one plain hello to confirm basic connectivity
+        try {
+            client.makeHelloRequest();
+        } catch (IOException e) {
+            System.err.println("[hello] failed: " + e.getMessage());
+        }
 
-              var ids = client.runGoodmemCreateWorkflow();
-              if (ids == null) {
-                System.err.println("[createWorkflow] error");
-                return;
-              }
+        GoodmemIds ids = client.runGoodmemCreateWorkflow();
+        if (ids == null) {
+            System.err.println("[createWorkflow] error");
+            return;
+        }
 
-              // Ingest each PDF and run queries, pausing 30 s between papers
-              for (int i = 0; i < PDF_PATHS.size(); i++) {
-                try {
-                  client.runGoodmemMemoryWorkflow(ids, PDF_PATHS.get(i));
-                  if (i < PDF_PATHS.size() - 1) {
-                    Thread.sleep(30_000);
-                  }
-                } catch (InterruptedException e) {
-                  Thread.currentThread().interrupt();
-                  break;
-                } catch (Exception e) {
-                  System.err.println("[memoryWorkflow] error: " + e.getMessage());
-                  try {
-                    Thread.sleep(5_000);
-                  } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                  }
-                }
-              }
-            });
+        // Ingest each PDF and run queries,
+        // pausing for 15 seconds between papers
+        for (int i = 0; i < PDF_PATHS.size(); i++) {
+        try {
+            client.runGoodmemMemoryWorkflow(ids, PDF_PATHS.get(i));
+            if (i < PDF_PATHS.size() - 1) {
+                Thread.sleep(15_000);
+            }
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            break;
+
+        } catch (Exception e) {
+            System.err.println("[memoryWorkflow] error: " + e.getMessage());
+            try {
+               Thread.sleep(5_000);
+
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        }
+    });
+
     t.setDaemon(false);
     t.start();
   }
