@@ -22,6 +22,7 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.stream.Collectors;
 
 /**
@@ -144,6 +145,27 @@ class GoodmemProxy {
           "contentType": "text/plain"
         }"""
             .formatted(spaceId, escapeJson(text));
+    return extractId(post("/v1/memories", body), "memoryId");
+  }
+
+  /**
+   * Ingests binary content (e.g., a PDF) as a memory in the given space.
+   *
+   * @param spaceId UUID of the destination space
+   * @param content raw bytes of the file
+   * @param contentType MIME type (e.g., "application/pdf")
+   * @return UUID string of the created memory
+   */
+  String createMemoryBinary(String spaceId, byte[] content, String contentType) throws IOException {
+    String b64 = Base64.getEncoder().encodeToString(content);
+    String body =
+        """
+        {
+          "spaceId": "%s",
+          "originalContentB64": "%s",
+          "contentType": "%s"
+        }"""
+            .formatted(spaceId, b64, contentType);
     return extractId(post("/v1/memories", body), "memoryId");
   }
 

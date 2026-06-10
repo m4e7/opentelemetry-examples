@@ -23,6 +23,9 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -54,17 +57,29 @@ public final class HttpClient {
   private static final ObjectMapper JSON = new ObjectMapper();
   private final String serverUrl;
 
-  private static final String SAMPLE_TEXT =
-      "OpenTelemetry is an observability framework for cloud-native software. "
-          + "It provides a single set of APIs, libraries, agents, and collector services "
-          + "to capture distributed traces, metrics, and logs from your application.";
+  private static final List<String> PDF_PATHS = List.of(
+      "/home/mogab/Downloads/1603.09320v4.pdf",
+      "/home/mogab/Downloads/1911.05722v3.pdf",
+      "/home/mogab/Downloads/2112.09118v4.pdf",
+      "/home/mogab/Downloads/2310.09497v2.pdf",
+      "/home/mogab/Downloads/2406.12045v1.pdf",
+      "/home/mogab/Downloads/2504.11468v1.pdf",
+      "/home/mogab/Downloads/2505.02466v1.pdf",
+      "/home/mogab/Downloads/2506.08276v2.pdf",
+      "/home/mogab/Downloads/2508.06600v1.pdf",
+      "/home/mogab/Downloads/2601.20789v3.pdf",
+      "/home/mogab/Downloads/2603.04384v3.pdf",
+      "/home/mogab/Downloads/2603.10165v1.pdf",
+      "/home/mogab/Downloads/2603.15031v1.pdf",
+      "/home/mogab/Downloads/2603.20278v1.pdf",
+      "/home/mogab/Downloads/2603.28052v1.pdf",
+      "/home/mogab/Downloads/2604.02268v2.pdf",
+      "/home/mogab/Downloads/2605.06944v2.pdf"
+  );
 
-  private static final String SAMPLE_QUERY =
-      "What is OpenTelemetry and what does it provide?";
-
-  private static final List<String[]> MEMORIES = List.of(
-    new String[]{SAMPLE_TEXT, SAMPLE_QUERY},
-    new String[]{SAMPLE_TEXT, SAMPLE_QUERY}
+  private static final List<String> QUERIES = List.of(
+      "What problem is this paper solving?",
+      "What is the major contribution of this paper?"
   );
 
   HttpClient(String serverUrl) {
@@ -163,39 +178,43 @@ public final class HttpClient {
     } finally {
       workflowSpan.end();
     }
+    return null;
   }
 
   /**
-   * Runs the complete GoodMem getting-started workflow in a single parent CLIENT span, calling
-   * each example-server endpoint individually so every GoodMem operation gets its own span.
+   * Ingests one PDF file and runs all queries against it, each under its own parent CLIENT span.
    *
-   * <p>All spans produced inside (server spans, GoodMem spans) share this span's trace ID,
-   * demonstrating end-to-end trace context propagation across five distinct hops.
-   * 
-   * @param memoryText Text to embed as a memory in the given GoodMem space.
-   * @param query Query targetting the above text.
+   * @param ids IDs produced by {@link #runGoodmemCreateWorkflow()}
+   * @param pdfPath absolute path to the PDF file to ingest
    */
-  void runGoodmemMemoryWorkflow(GoodmemIds ids, String memoryText, String query) {
+  void runGoodmemMemoryWorkflow(GoodmemIds ids, String pdfPath) {
     Span workflowSpan =
         tracer.spanBuilder("goodmem-memory-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = workflowSpan.makeCurrent()) {
 
-      String spaceId = ids.spaceIds.get(0);  
+      String spaceId = ids.spaceIds.get(0);
+      workflowSpan.setAttribute("goodmem.pdf.path", pdfPath);
 
       // Step 4 – POST /goodmem/memories?spaceId=...  →  GoodMem POST /v1/memories
-      System.out.println("[workflow] Step 4 - ingest memory");
+      System.out.println("[workflow] Step 4 - ingest PDF: " + pdfPath);
+      byte[] pdfBytes = Files.readAllBytes(Path.of(pdfPath));
+      String b64 = Base64.getEncoder().encodeToString(pdfBytes);
+      String requestBody = JSON.writeValueAsString(
+          Map.of("originalContentB64", b64, "contentType", "application/pdf"));
       String memoryBody = callPost(
-          "/goodmem/memories?spaceId=" + spaceId, SAMPLE_TEXT, workflowSpan);
+          "/goodmem/memories?spaceId=" + spaceId, requestBody, workflowSpan);
       if (memoryBody == null) return;
       System.out.println("[workflow] memoryId=" + JSON.readTree(memoryBody).path("memoryId").asText());
 
-      // Step 5 – GET /goodmem/memories/retrieve?...  →  GoodMem GET /v1/memories:retrieve
-      System.out.println("[workflow] Step 5 - retrieve: \"" + SAMPLE_QUERY + "\"");
-      String retrievePath =
-          "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(SAMPLE_QUERY);
-      String retrieveBody = callGet(retrievePath, workflowSpan);
-      if (retrieveBody == null) return;
-      System.out.println("[workflow] retrieve response:\n" + retrieveBody);
+      // Step 5 – run each query
+      for (String query : QUERIES) {
+        System.out.println("[workflow] Step 5 - retrieve: \"" + query + "\"");
+        String retrievePath =
+            "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(query);
+        String retrieveBody = callGet(retrievePath, workflowSpan);
+        if (retrieveBody == null) return;
+        System.out.println("[workflow] retrieve response:\n" + retrieveBody);
+      }
 
     } catch (IOException e) {
       workflowSpan.setStatus(StatusCode.ERROR, e.getMessage());
@@ -346,11 +365,13 @@ public final class HttpClient {
                 return;
               }
 
-              // Then: GoodMem workflow, repeated every 30 seconds
-              for (int i = 0; i < MEMORIES.size(); i++) {
+              // Ingest each PDF and run queries, pausing 30 s between papers
+              for (int i = 0; i < PDF_PATHS.size(); i++) {
                 try {
-                  client.runGoodmemMemoryWorkflow(ids, MEMORIES.get(i)[0], MEMORIES.get(i)[1]);
-                  Thread.sleep(30_000);
+                  client.runGoodmemMemoryWorkflow(ids, PDF_PATHS.get(i));
+                  if (i < PDF_PATHS.size() - 1) {
+                    Thread.sleep(30_000);
+                  }
                 } catch (InterruptedException e) {
                   Thread.currentThread().interrupt();
                   break;

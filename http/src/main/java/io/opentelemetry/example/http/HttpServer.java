@@ -274,13 +274,35 @@ public final class HttpServer {
                     writeResponse(exchange, 400, "{\"error\":\"missing spaceId query param\"}");
                     return;
                   }
-                  String text =
-                      new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                  if (text.isBlank()) {
+                  byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+                  if (bodyBytes.length == 0) {
                     writeResponse(exchange, 400, "{\"error\":\"request body is empty\"}");
                     return;
                   }
-                  String memoryId = proxy.createMemory(spaceId, text);
+                  String contentTypeHeader = exchange.getRequestHeaders().getFirst("Content-Type");
+                  String memoryId;
+                  if (contentTypeHeader != null && contentTypeHeader.startsWith("application/json")) {
+                    JsonNode body = JSON.readTree(bodyBytes);
+                    String b64 = body.path("originalContentB64").asText(null);
+                    String mimeType = body.path("contentType").asText("application/octet-stream");
+                    if (b64 != null && !b64.isBlank()) {
+                      byte[] content = java.util.Base64.getDecoder().decode(b64);
+                      memoryId = proxy.createMemoryBinary(spaceId, content, mimeType);
+                    } else {
+                      String text = body.path("originalContent").asText(null);
+                      if (text == null || text.isBlank()) {
+                        writeResponse(
+                            exchange,
+                            400,
+                            "{\"error\":\"body must contain originalContent or originalContentB64\"}");
+                        return;
+                      }
+                      memoryId = proxy.createMemory(spaceId, text);
+                    }
+                  } else {
+                    String text = new String(bodyBytes, StandardCharsets.UTF_8);
+                    memoryId = proxy.createMemory(spaceId, text);
+                  }
                   span.setAttribute("goodmem.memory.id", memoryId);
                   writeResponse(
                       exchange, 201, JSON.writeValueAsString(Map.of("memoryId", memoryId)));
