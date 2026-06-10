@@ -66,7 +66,7 @@ import java.util.stream.Collectors;
  */
 public final class HttpServer {
 
-  static final int PORT = 9090;
+  static final int PORT = 8090;
 
   private static final OpenTelemetry openTelemetry = ExampleConfiguration.initOpenTelemetry();
   private static final Tracer tracer =
@@ -79,15 +79,15 @@ public final class HttpServer {
     String goodmemUrl =
         System.getenv().getOrDefault("GOODMEM_URL", GoodmemProxy.DEFAULT_GOODMEM_URL);
     String goodmemApiKey = requireEnv("GOODMEM_API_KEY");
-    String openAiApiKey = requireEnv("OPENAI_API_KEY");
+    String voyageApiKey = requireEnv("VOYAGE_API_KEY");
 
     GoodmemProxy proxy = new GoodmemProxy(openTelemetry, goodmemUrl, goodmemApiKey);
 
     server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress(PORT), 0);
     server.createContext("/", new HelloHandler());
-    server.createContext("/goodmem/embedders", new CreateEmbedderHandler(proxy, openAiApiKey));
+    server.createContext("/goodmem/embedders", new CreateEmbedderHandler(proxy, voyageApiKey));
     server.createContext("/goodmem/spaces", new CreateSpaceHandler(proxy));
-    server.createContext("/goodmem/llms", new CreateLLMHandler(proxy, openAiApiKey));
+    server.createContext("/goodmem/llms", new CreateLLMHandler(proxy, voyageApiKey));
     server.createContext("/goodmem/memories/retrieve", new RetrieveMemoryHandler(proxy));
     // "/goodmem/memories" is registered after "/goodmem/memories/retrieve" so the longer
     // prefix matches first when the JDK dispatcher resolves contexts.
@@ -133,11 +133,11 @@ public final class HttpServer {
   private static class CreateEmbedderHandler implements HttpHandler {
 
     private final GoodmemProxy proxy;
-    private final String openAiApiKey;
+    private final String voyageApiKey;
 
-    CreateEmbedderHandler(GoodmemProxy proxy, String openAiApiKey) {
+    CreateEmbedderHandler(GoodmemProxy proxy, String voyageApiKey) {
       this.proxy = proxy;
-      this.openAiApiKey = openAiApiKey;
+      this.voyageApiKey = voyageApiKey;
     }
 
     @Override
@@ -151,7 +151,7 @@ public final class HttpServer {
                 span.setAttribute("http.method", "POST");
                 span.setAttribute("http.target", "/goodmem/embedders");
                 try {
-                  String embedderId = proxy.createEmbedder(openAiApiKey);
+                  String embedderId = proxy.createEmbedder(voyageApiKey);
                   span.setAttribute("goodmem.embedder.id", embedderId);
                   writeResponse(
                       exchange, 201, JSON.writeValueAsString(Map.of("embedderId", embedderId)));

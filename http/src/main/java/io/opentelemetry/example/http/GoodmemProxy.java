@@ -19,7 +19,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.stream.Collectors;
@@ -60,27 +60,27 @@ class GoodmemProxy {
   }
 
   /**
-   * Registers an OpenAI text-embedding-3-small embedder in GoodMem.
+   * Registers an Voyage {@code voyage-4-lite} embedder in GoodMem.
    *
-   * @param openAiApiKey OpenAI API key forwarded to GoodMem as a stored credential
+   * @param apiKey Voyage API key forwarded to GoodMem as a stored credential
    * @return UUID string of the created embedder
    */
-  String createEmbedder(String openAiApiKey) throws IOException {
+  String createEmbedder(String apiKey) throws IOException {
     String body =
         """
         {
           "displayName": "Smoke Test Embedder",
-          "providerType": "OPENAI",
-          "endpointUrl": "https://api.openai.com/v1",
-          "modelIdentifier": "text-embedding-3-small",
-          "dimensionality": 1536,
+          "providerType": "VOYAGE",
+	      "endpointUrl": "https://api.voyageai.com/v1/",
+          "modelIdentifier": "voyage-4-lite",
+          "dimensionality": 512,
           "distributionType": "DENSE",
           "credentials": {
             "kind": "CREDENTIAL_KIND_API_KEY",
             "apiKey": { "inlineSecret": "%s" }
           }
         }"""
-            .formatted(escapeJson(openAiApiKey));
+            .formatted(escapeJson(apiKey));
     return extractId(post("/v1/embedders", body), "embedderId");
   }
 
@@ -104,25 +104,27 @@ class GoodmemProxy {
   }
 
   /**
-   * Registers an OpenAI gpt-4o LLM in GoodMem.
+   * Registers an Anthropic Claude Haiku 4.5 LLM in GoodMem.
+   * 
+   * Targets model ID {@code claude-haiku-4-5-20251001}
    *
-   * @param openAiApiKey OpenAI API key forwarded to GoodMem as a stored credential
+   * @param apiKey API key forwarded to GoodMem as a stored credential
    * @return UUID string of the created LLM
    */
-  String createLLM(String openAiApiKey) throws IOException {
+  String createLLM(String apiKey) throws IOException {
     String body =
         """
         {
           "displayName": "Smoke Test LLM",
           "providerType": "OPENAI",
-          "endpointUrl": "https://api.openai.com/v1",
-          "modelIdentifier": "gpt-4o",
+          "endpointUrl": "https://api.anthropic.com/v1",
+          "modelIdentifier": "claude-haiku-4-5-20251001",
           "credentials": {
             "kind": "CREDENTIAL_KIND_API_KEY",
             "apiKey": { "inlineSecret": "%s" }
           }
         }"""
-            .formatted(escapeJson(openAiApiKey));
+            .formatted(escapeJson(apiKey));
     return extractId(post("/v1/llms", body), "llmId");
   }
 
@@ -194,7 +196,7 @@ class GoodmemProxy {
   }
 
   private HttpURLConnection openConnection(String method, String urlStr) throws IOException {
-    HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+    HttpURLConnection conn = (HttpURLConnection) URI.create(urlStr).toURL().openConnection();
     conn.setRequestMethod(method);
     conn.setRequestProperty("x-api-key", apiKey);
     conn.setRequestProperty("Accept", "application/x-ndjson");

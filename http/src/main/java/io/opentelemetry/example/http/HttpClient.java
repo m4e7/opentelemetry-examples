@@ -5,8 +5,8 @@
 
 package io.opentelemetry.example.http;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.incubator.propagation.ExtendedContextPropagators;
 import io.opentelemetry.api.trace.Span;
@@ -22,8 +22,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -52,6 +52,7 @@ public final class HttpClient {
   private static final Tracer tracer =
       openTelemetry.getTracer("io.opentelemetry.example.http.HttpClient");
   private static final ObjectMapper JSON = new ObjectMapper();
+  private final String serverUrl;
 
   private static final String SAMPLE_TEXT =
       "OpenTelemetry is an observability framework for cloud-native software. "
@@ -61,7 +62,10 @@ public final class HttpClient {
   private static final String SAMPLE_QUERY =
       "What is OpenTelemetry and what does it provide?";
 
-  private final String serverUrl;
+  private static final List<String[]> MEMORIES = List.of(
+    new String[]{SAMPLE_TEXT, SAMPLE_QUERY},
+    new String[]{SAMPLE_TEXT, SAMPLE_QUERY}
+  );
 
   HttpClient(String serverUrl) {
     this.serverUrl = serverUrl;
@@ -72,12 +76,13 @@ public final class HttpClient {
   // ---------------------------------------------------------------------------
 
   private void makeHelloRequest() throws IOException {
-    URL url = new URL(serverUrl + "/");
+    URI uri = URI.create(serverUrl + "/");
+    // URL url = new URL(serverUrl + "/");
     Span span = tracer.spanBuilder("GET /").setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = span.makeCurrent()) {
       span.setAttribute(HttpAttributes.HTTP_REQUEST_METHOD, "GET");
-      span.setAttribute(UrlAttributes.URL_FULL, url.toURI().toString());
-      HttpURLConnection con = openGet(url);
+      span.setAttribute(UrlAttributes.URL_FULL, uri.toString());
+      HttpURLConnection con = openGet(uri);
       int status = con.getResponseCode();
       span.setAttribute("http.status_code", status);
       String body = readBody(con);
@@ -96,6 +101,11 @@ public final class HttpClient {
   //  GoodMem getting-started workflow
   // ---------------------------------------------------------------------------
 
+  record GoodmemIds(
+    List<String> embedderIds,
+    List<String> spaceIds,
+    List<String> llmIds) { }
+
   /**
    * Runs the complete GoodMem getting-started workflow in a single parent CLIENT span, calling
    * each example-server endpoint individually so every GoodMem operation gets its own span.
@@ -103,57 +113,84 @@ public final class HttpClient {
    * <p>All spans produced inside (server spans, GoodMem spans) share this span's trace ID,
    * demonstrating end-to-end trace context propagation across five distinct hops.
    */
-  void runGoodmemWorkflow() {
+  GoodmemIds runGoodmemCreateWorkflow() {
     Span workflowSpan =
-        tracer.spanBuilder("goodmem-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
+        tracer.spanBuilder("goodmem-create-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = workflowSpan.makeCurrent()) {
 
       // Step 1 – POST /goodmem/embedders  →  GoodMem POST /v1/embedders
-      System.out.println("[workflow] Step 1 – create embedder");
+      System.out.println("[workflow] Step 1 - create embedder");
       String embedderBody = callPost("/goodmem/embedders", "", workflowSpan);
-      if (embedderBody == null) return;
+      if (embedderBody == null) return null;
       String embedderId = JSON.readTree(embedderBody).path("embedderId").asText(null);
       if (embedderId == null || embedderId.isBlank()) {
         fail(workflowSpan, "createEmbedder response missing embedderId: " + embedderBody);
-        return;
+        return null;
       }
       System.out.println("[workflow] embedderId=" + embedderId);
 
       // Step 2 – POST /goodmem/spaces  →  GoodMem POST /v1/spaces
-      System.out.println("[workflow] Step 2 – create space");
+      System.out.println("[workflow] Step 2 - create space");
       String spacesBody = callPost(
           "/goodmem/spaces",
           JSON.writeValueAsString(Map.of("embedderId", embedderId)),
           workflowSpan);
-      if (spacesBody == null) return;
+      if (spacesBody == null) return null;
       String spaceId = JSON.readTree(spacesBody).path("spaceId").asText(null);
       if (spaceId == null || spaceId.isBlank()) {
         fail(workflowSpan, "createSpace response missing spaceId: " + spacesBody);
-        return;
+        return null;
       }
       System.out.println("[workflow] spaceId=" + spaceId);
       workflowSpan.setAttribute("goodmem.space.id", spaceId);
 
       // Step 3 – POST /goodmem/llms  →  GoodMem POST /v1/llms
-      System.out.println("[workflow] Step 3 – create LLM");
+      System.out.println("[workflow] Step 3 - create LLM");
       String llmBody = callPost("/goodmem/llms", "", workflowSpan);
-      if (llmBody == null) return;
+      if (llmBody == null) return null;
       String llmId = JSON.readTree(llmBody).path("llmId").asText(null);
       if (llmId == null || llmId.isBlank()) {
         fail(workflowSpan, "createLLM response missing llmId: " + llmBody);
-        return;
+        return null;
       }
       System.out.println("[workflow] llmId=" + llmId);
 
+      return new GoodmemIds(List.of(embedderId), List.of(spaceId), List.of(llmId));
+
+    } catch (IOException e) {
+      workflowSpan.setStatus(StatusCode.ERROR, e.getMessage());
+      System.err.println("[workflow] unexpected error: " + e.getMessage());
+    } finally {
+      workflowSpan.end();
+    }
+  }
+
+  /**
+   * Runs the complete GoodMem getting-started workflow in a single parent CLIENT span, calling
+   * each example-server endpoint individually so every GoodMem operation gets its own span.
+   *
+   * <p>All spans produced inside (server spans, GoodMem spans) share this span's trace ID,
+   * demonstrating end-to-end trace context propagation across five distinct hops.
+   * 
+   * @param memoryText Text to embed as a memory in the given GoodMem space.
+   * @param query Query targetting the above text.
+   */
+  void runGoodmemMemoryWorkflow(GoodmemIds ids, String memoryText, String query) {
+    Span workflowSpan =
+        tracer.spanBuilder("goodmem-memory-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
+    try (Scope ignored = workflowSpan.makeCurrent()) {
+
+      String spaceId = ids.spaceIds.get(0);  
+
       // Step 4 – POST /goodmem/memories?spaceId=...  →  GoodMem POST /v1/memories
-      System.out.println("[workflow] Step 4 – ingest memory");
+      System.out.println("[workflow] Step 4 - ingest memory");
       String memoryBody = callPost(
           "/goodmem/memories?spaceId=" + spaceId, SAMPLE_TEXT, workflowSpan);
       if (memoryBody == null) return;
       System.out.println("[workflow] memoryId=" + JSON.readTree(memoryBody).path("memoryId").asText());
 
       // Step 5 – GET /goodmem/memories/retrieve?...  →  GoodMem GET /v1/memories:retrieve
-      System.out.println("[workflow] Step 5 – retrieve: \"" + SAMPLE_QUERY + "\"");
+      System.out.println("[workflow] Step 5 - retrieve: \"" + SAMPLE_QUERY + "\"");
       String retrievePath =
           "/goodmem/memories/retrieve?spaceId=" + spaceId + "&q=" + encode(SAMPLE_QUERY);
       String retrieveBody = callGet(retrievePath, workflowSpan);
@@ -182,12 +219,12 @@ public final class HttpClient {
    * or {@code null} on HTTP error (span is marked as error).
    */
   private String callGet(String path, Span parentSpan) throws IOException {
-    URL url = new URL(serverUrl + path);
+    URI uri = URI.create(serverUrl + path);
     Span span = tracer.spanBuilder("GET " + path).setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = span.makeCurrent()) {
       span.setAttribute(HttpAttributes.HTTP_REQUEST_METHOD, "GET");
-      span.setAttribute(UrlAttributes.URL_FULL, url.toURI().toString());
-      HttpURLConnection con = openGet(url);
+      span.setAttribute(UrlAttributes.URL_FULL, uri.toString());
+      HttpURLConnection con = openGet(uri);
       int status = con.getResponseCode();
       span.setAttribute("http.status_code", status);
       String body = readBody(con);
@@ -211,12 +248,12 @@ public final class HttpClient {
    * the response body, or {@code null} on HTTP error. An empty body is sent with no Content-Type.
    */
   private String callPost(String path, String body, Span parentSpan) throws IOException {
-    URL url = new URL(serverUrl + path);
+    URI uri = URI.create(serverUrl + path);
     Span span = tracer.spanBuilder("POST " + path).setSpanKind(SpanKind.CLIENT).startSpan();
     try (Scope ignored = span.makeCurrent()) {
       span.setAttribute(HttpAttributes.HTTP_REQUEST_METHOD, "POST");
-      span.setAttribute(UrlAttributes.URL_FULL, url.toURI().toString());
-      HttpURLConnection con = (HttpURLConnection) url.openConnection();
+      span.setAttribute(UrlAttributes.URL_FULL, uri.toString());
+      HttpURLConnection con = (HttpURLConnection) uri.toURL().openConnection();
       con.setRequestMethod("POST");
       con.setDoOutput(true);
       if (!body.isEmpty()) {
@@ -246,8 +283,8 @@ public final class HttpClient {
     }
   }
 
-  private HttpURLConnection openGet(URL url) throws IOException {
-    HttpURLConnection con = (HttpURLConnection) url.openConnection();
+  private HttpURLConnection openGet(URI uri) throws IOException {
+    HttpURLConnection con = (HttpURLConnection) uri.toURL().openConnection();
     con.setRequestMethod("GET");
     injectTraceContext(con);
     return con;
@@ -285,7 +322,7 @@ public final class HttpClient {
    * <p>Environment variables (optional):
    * <ul>
    *   <li>{@code EXAMPLE_SERVER_URL} – base URL of the example server
-   *       (default {@code http://127.0.0.1:9090})
+   *       (default {@code http://127.0.0.1:8090})
    * </ul>
    */
   public static void main(String[] args) {
@@ -303,16 +340,22 @@ public final class HttpClient {
                 System.err.println("[hello] failed: " + e.getMessage());
               }
 
+              var ids = client.runGoodmemCreateWorkflow();
+              if (ids == null) {
+                System.err.println("[createWorkflow] error");
+                return;
+              }
+
               // Then: GoodMem workflow, repeated every 30 seconds
-              while (true) {
+              for (int i = 0; i < MEMORIES.size(); i++) {
                 try {
-                  client.runGoodmemWorkflow();
+                  client.runGoodmemMemoryWorkflow(ids, MEMORIES.get(i)[0], MEMORIES.get(i)[1]);
                   Thread.sleep(30_000);
                 } catch (InterruptedException e) {
                   Thread.currentThread().interrupt();
                   break;
                 } catch (Exception e) {
-                  System.err.println("[workflow] error: " + e.getMessage());
+                  System.err.println("[memoryWorkflow] error: " + e.getMessage());
                   try {
                     Thread.sleep(5_000);
                   } catch (InterruptedException ie) {
