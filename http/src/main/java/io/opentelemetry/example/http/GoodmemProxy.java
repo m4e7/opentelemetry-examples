@@ -23,6 +23,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -82,7 +83,7 @@ class GoodmemProxy {
           }
         }"""
             .formatted(escapeJson(apiKey));
-    return extractId(post("/v1/embedders", body), "embedderId");
+    return extractId(post("/v1/embedders", body), List.of("embedderId"));
   }
 
   /**
@@ -98,10 +99,25 @@ class GoodmemProxy {
           "name": "Smoke Test Space",
           "spaceEmbedders": [
             { "embedderId": "%s" }
-          ]
+          ],
+          "defaultChunkingConfig": {
+            "recursive": {
+                "chunkSize": 1000,
+                "chunkOverlap": 200,
+                "separators": [
+                    "\\n\\n",
+                    "\\n",
+                    ".",
+                    " "
+                ],
+                "separatorIsRegex": false,
+                "keepStrategy": "KEEP_END",
+                "lengthMeasurement": "CHARACTER_COUNT"
+            }
+          } 
         }"""
             .formatted(embedderId);
-    return extractId(post("/v1/spaces", body), "spaceId");
+    return extractId(post("/v1/spaces", body), List.of("spaceId"));
   }
 
   /**
@@ -126,7 +142,7 @@ class GoodmemProxy {
           }
         }"""
             .formatted(escapeJson(apiKey));
-    return extractId(post("/v1/llms", body), "llmId");
+    return extractId(post("/v1/llms", body), List.of("llm", "llmId"));
   }
 
   /**
@@ -145,7 +161,7 @@ class GoodmemProxy {
           "contentType": "text/plain"
         }"""
             .formatted(spaceId, escapeJson(text));
-    return extractId(post("/v1/memories", body), "memoryId");
+    return extractId(post("/v1/memories", body), List.of("memoryId"));
   }
 
   /**
@@ -166,7 +182,7 @@ class GoodmemProxy {
           "contentType": "%s"
         }"""
             .formatted(spaceId, b64, contentType);
-    return extractId(post("/v1/memories", body), "memoryId");
+    return extractId(post("/v1/memories", body), List.of("memoryId"));
   }
 
   /**
@@ -261,13 +277,15 @@ class GoodmemProxy {
     }
   }
 
-  private static String extractId(String json, String field) throws IOException {
+  private static String extractId(String json, List<String> fieldPath) throws IOException {
     JsonNode node = MAPPER.readTree(json);
-    JsonNode id = node.get(field);
-    if (id == null || id.isNull()) {
-      throw new IOException("Missing '" + field + "' in GoodMem response: " + json);
+    while (!fieldPath.isEmpty()) {
+        node = node.get(fieldPath.removeFirst());
     }
-    return id.asText();
+    if (node == null || node.isNull()) {
+      throw new IOException("Missing '" + fieldPath + "' in GoodMem response: " + json);
+    }
+    return node.asText();
   }
 
   /** Escapes a string for safe embedding inside a JSON string literal. */

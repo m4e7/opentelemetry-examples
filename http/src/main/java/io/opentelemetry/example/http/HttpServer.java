@@ -79,6 +79,9 @@ public final class HttpServer {
     String goodmemUrl =
         System.getenv().getOrDefault("GOODMEM_URL", GoodmemProxy.DEFAULT_GOODMEM_URL);
     String goodmemApiKey = requireEnv("GOODMEM_API_KEY");
+    int len = goodmemApiKey.length();
+    System.out.printf("GoodMem API Key: %s...%s\n", 
+        goodmemApiKey.substring(0, 4), goodmemApiKey.substring(len - 4, len));
     String voyageApiKey = requireEnv("VOYAGE_API_KEY");
     String anthropicApiKey = requireEnv("ANTHROPIC_API_KEY");
 

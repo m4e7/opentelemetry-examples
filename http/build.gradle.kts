@@ -24,3 +24,16 @@ dependencies {
     // JSON parsing for GoodMem API responses
     implementation("com.fasterxml.jackson.core:jackson-databind:2.18.3")
 }
+
+abstract class PrintClasspathTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val classpath: ConfigurableFileCollection
+
+    @TaskAction
+    fun run() { println(classpath.asPath) }
+}
+
+tasks.register<PrintClasspathTask>("printRuntimeClasspath") {
+    classpath.from(sourceSets["main"].runtimeClasspath)
+}

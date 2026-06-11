@@ -221,7 +221,7 @@ public final class HttpClient {
       System.out.println("[workflow] Step 3 - create LLM");
       String llmBody = callPost("/goodmem/llms", "", workflowSpan);
       if (llmBody == null) return null;
-      String llmId = JSON.readTree(llmBody).path("llmId").asText(null);
+      String llmId = JSON.readTree(llmBody).path("llm").path("llmId").asText(null);
       if (llmId == null || llmId.isBlank()) {
         fail(workflowSpan, "createLLM response missing llmId: " + llmBody);
         return null;
@@ -391,6 +391,7 @@ public final class HttpClient {
     try (BufferedReader reader =
         new BufferedReader(new InputStreamReader(con.getInputStream(), StandardCharsets.UTF_8))) {
       return reader.lines().collect(Collectors.joining("\n"));
+
     } catch (IOException e) {
       if (con.getErrorStream() != null) {
         try (BufferedReader reader =
