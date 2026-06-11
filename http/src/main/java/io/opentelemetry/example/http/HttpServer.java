@@ -89,9 +89,9 @@ public final class HttpServer {
 
     server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress(PORT), 0);
     server.createContext("/", new HelloHandler());
-    server.createContext("/goodmem/embedders", new CreateEmbedderHandler(proxy, voyageApiKey));
-    server.createContext("/goodmem/spaces", new CreateSpaceHandler(proxy));
-    server.createContext("/goodmem/llms", new CreateLLMHandler(proxy, anthropicApiKey));
+    server.createContext("/goodmem/embedders", new EmbedderHandler(proxy, voyageApiKey));
+    server.createContext("/goodmem/spaces", new SpaceHandler(proxy));
+    server.createContext("/goodmem/llms", new LLMHandler(proxy, anthropicApiKey));
     server.createContext("/goodmem/memories/retrieve", new RetrieveMemoryHandler(proxy));
     // "/goodmem/memories" is registered after "/goodmem/memories/retrieve" so the longer
     // prefix matches first when the JDK dispatcher resolves contexts.
@@ -130,122 +130,184 @@ public final class HttpServer {
   }
 
   // ---------------------------------------------------------------------------
-  //  POST /goodmem/embedders  →  POST /v1/embedders
-  //  The OpenAI API key is read from the server's environment, not the request.
+  //  POST /goodmem/embedders          → POST   /v1/embedders
+  //  DELETE /goodmem/embedders/{id}   → DELETE /v1/embedders/{id}
+  //  The Voyage API key is read from the server's environment, not the request.
   // ---------------------------------------------------------------------------
 
-  private static class CreateEmbedderHandler implements HttpHandler {
+  private static class EmbedderHandler implements HttpHandler {
 
     private final GoodmemProxy proxy;
     private final String voyageApiKey;
 
-    CreateEmbedderHandler(GoodmemProxy proxy, String voyageApiKey) {
+    EmbedderHandler(GoodmemProxy proxy, String voyageApiKey) {
       this.proxy = proxy;
       this.voyageApiKey = voyageApiKey;
     }
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-      ((ExtendedSpanBuilder) tracer.spanBuilder("POST /goodmem/embedders"))
+      String method = exchange.getRequestMethod();
+      ((ExtendedSpanBuilder) tracer.spanBuilder(method + " /goodmem/embedders"))
           .setParentFrom(openTelemetry.getPropagators(), flatHeaders(exchange))
           .setSpanKind(SpanKind.SERVER)
           .startAndRun(
               () -> {
                 Span span = Span.current();
-                span.setAttribute("http.method", "POST");
-                span.setAttribute("http.target", "/goodmem/embedders");
+                span.setAttribute("http.method", method);
+                span.setAttribute("http.target", exchange.getRequestURI().getPath());
                 try {
-                  String embedderId = proxy.createEmbedder(voyageApiKey);
-                  span.setAttribute("goodmem.embedder.id", embedderId);
-                  writeResponse(
-                      exchange, 201, JSON.writeValueAsString(Map.of("embedderId", embedderId)));
-                } catch (IOException e) {
-                  span.setStatus(StatusCode.ERROR, e.getMessage());
-                  writeErrorResponse(exchange, 502, e.getMessage());
-                }
-              });
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  //  POST /goodmem/spaces  →  POST /v1/spaces
-  //  Request body: {"embedderId": "<uuid>"}
-  // ---------------------------------------------------------------------------
-
-  private static class CreateSpaceHandler implements HttpHandler {
-
-    private final GoodmemProxy proxy;
-
-    CreateSpaceHandler(GoodmemProxy proxy) {
-      this.proxy = proxy;
-    }
-
-    @Override
-    public void handle(HttpExchange exchange) throws IOException {
-      ((ExtendedSpanBuilder) tracer.spanBuilder("POST /goodmem/spaces"))
-          .setParentFrom(openTelemetry.getPropagators(), flatHeaders(exchange))
-          .setSpanKind(SpanKind.SERVER)
-          .startAndRun(
-              () -> {
-                Span span = Span.current();
-                span.setAttribute("http.method", "POST");
-                span.setAttribute("http.target", "/goodmem/spaces");
-                try {
-                  byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
-                  JsonNode body = JSON.readTree(bodyBytes);
-                  String embedderId = body.path("embedderId").asText(null);
-                  if (embedderId == null || embedderId.isBlank()) {
-                    writeResponse(
-                        exchange, 400, "{\"error\":\"request body must contain embedderId\"}");
-                    return;
+                  if ("POST".equals(method)) {
+                    handlePost(exchange, span);
+                  } else if ("DELETE".equals(method)) {
+                    handleDelete(exchange);
+                  } else {
+                    throw new IOException("Method not allowed: " + method);
                   }
-                  String spaceId = proxy.createSpace(embedderId);
-                  span.setAttribute("goodmem.space.id", spaceId);
-                  writeResponse(
-                      exchange, 201, JSON.writeValueAsString(Map.of("spaceId", spaceId)));
                 } catch (IOException e) {
                   span.setStatus(StatusCode.ERROR, e.getMessage());
                   writeErrorResponse(exchange, 502, e.getMessage());
                 }
               });
     }
+
+    private void handlePost(HttpExchange exchange, Span span) throws IOException {
+      String embedderId = proxy.createEmbedder(voyageApiKey);
+      span.setAttribute("goodmem.embedder.id", embedderId);
+      writeResponse(exchange, 201, JSON.writeValueAsString(Map.of("embedderId", embedderId)));
+    }
+
+    private void handleDelete(HttpExchange exchange) throws IOException {
+      String id = trailingPathSegment(exchange, "/goodmem/embedders/");
+      if (id == null) {
+        writeResponse(exchange, 400, "{\"error\":\"missing embedder id in path\"}");
+        return;
+      }
+      proxy.deleteEmbedder(id);
+      writeNoContentResponse(exchange);
+    }
   }
 
   // ---------------------------------------------------------------------------
-  //  POST /goodmem/llms  →  POST /v1/llms
-  //  The OpenAI API key is read from the server's environment, not the request.
+  //  POST /goodmem/spaces             → POST   /v1/spaces
+  //  DELETE /goodmem/spaces/{id}      → DELETE /v1/spaces/{id}
+  //  Request body for POST: {"embedderId": "<uuid>"}
   // ---------------------------------------------------------------------------
 
-  private static class CreateLLMHandler implements HttpHandler {
+  private static class SpaceHandler implements HttpHandler {
 
     private final GoodmemProxy proxy;
-    private final String openAiApiKey;
 
-    CreateLLMHandler(GoodmemProxy proxy, String openAiApiKey) {
+    SpaceHandler(GoodmemProxy proxy) {
       this.proxy = proxy;
-      this.openAiApiKey = openAiApiKey;
     }
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-      ((ExtendedSpanBuilder) tracer.spanBuilder("POST /goodmem/llms"))
+      String method = exchange.getRequestMethod();
+      ((ExtendedSpanBuilder) tracer.spanBuilder(method + " /goodmem/spaces"))
           .setParentFrom(openTelemetry.getPropagators(), flatHeaders(exchange))
           .setSpanKind(SpanKind.SERVER)
           .startAndRun(
               () -> {
                 Span span = Span.current();
-                span.setAttribute("http.method", "POST");
-                span.setAttribute("http.target", "/goodmem/llms");
+                span.setAttribute("http.method", method);
+                span.setAttribute("http.target", exchange.getRequestURI().getPath());
                 try {
-                  String llmId = proxy.createLLM(openAiApiKey);
-                  span.setAttribute("goodmem.llm.id", llmId);
-                  writeResponse(
-                      exchange, 201, JSON.writeValueAsString(Map.of("llmId", llmId)));
+                  if ("POST".equals(method)) {
+                    handlePost(exchange, span);
+                  } else if ("DELETE".equals(method)) {
+                    handleDelete(exchange);
+                  } else {
+                    throw new IOException("Method not allowed: " + method);
+                  }
                 } catch (IOException e) {
                   span.setStatus(StatusCode.ERROR, e.getMessage());
                   writeErrorResponse(exchange, 502, e.getMessage());
                 }
               });
+    }
+
+    private void handlePost(HttpExchange exchange, Span span) throws IOException {
+      byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+      JsonNode body = JSON.readTree(bodyBytes);
+      String embedderId = body.path("embedderId").asText(null);
+      if (embedderId == null || embedderId.isBlank()) {
+        writeResponse(exchange, 400, "{\"error\":\"request body must contain embedderId\"}");
+        return;
+      }
+      String spaceId = proxy.createSpace(embedderId);
+      span.setAttribute("goodmem.space.id", spaceId);
+      writeResponse(exchange, 201, JSON.writeValueAsString(Map.of("spaceId", spaceId)));
+    }
+
+    private void handleDelete(HttpExchange exchange) throws IOException {
+      String id = trailingPathSegment(exchange, "/goodmem/spaces/");
+      if (id == null) {
+        writeResponse(exchange, 400, "{\"error\":\"missing space id in path\"}");
+        return;
+      }
+      proxy.deleteSpace(id);
+      writeNoContentResponse(exchange);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  //  POST /goodmem/llms               → POST   /v1/llms
+  //  DELETE /goodmem/llms/{id}        → DELETE /v1/llms/{id}
+  //  The Anthropic API key is read from the server's environment, not the request.
+  // ---------------------------------------------------------------------------
+
+  private static class LLMHandler implements HttpHandler {
+
+    private final GoodmemProxy proxy;
+    private final String anthropicApiKey;
+
+    LLMHandler(GoodmemProxy proxy, String anthropicApiKey) {
+      this.proxy = proxy;
+      this.anthropicApiKey = anthropicApiKey;
+    }
+
+    @Override
+    public void handle(HttpExchange exchange) throws IOException {
+      String method = exchange.getRequestMethod();
+      ((ExtendedSpanBuilder) tracer.spanBuilder(method + " /goodmem/llms"))
+          .setParentFrom(openTelemetry.getPropagators(), flatHeaders(exchange))
+          .setSpanKind(SpanKind.SERVER)
+          .startAndRun(
+              () -> {
+                Span span = Span.current();
+                span.setAttribute("http.method", method);
+                span.setAttribute("http.target", exchange.getRequestURI().getPath());
+                try {
+                  if ("POST".equals(method)) {
+                    handlePost(exchange, span);
+                  } else if ("DELETE".equals(method)) {
+                    handleDelete(exchange);
+                  } else {
+                    throw new IOException("Method not allowed: " + method);
+                  }
+                } catch (IOException e) {
+                  span.setStatus(StatusCode.ERROR, e.getMessage());
+                  writeErrorResponse(exchange, 502, e.getMessage());
+                }
+              });
+    }
+
+    private void handlePost(HttpExchange exchange, Span span) throws IOException {
+      String llmId = proxy.createLLM(anthropicApiKey);
+      span.setAttribute("goodmem.llm.id", llmId);
+      writeResponse(exchange, 201, JSON.writeValueAsString(Map.of("llmId", llmId)));
+    }
+
+    private void handleDelete(HttpExchange exchange) throws IOException {
+      String id = trailingPathSegment(exchange, "/goodmem/llms/");
+      if (id == null) {
+        writeResponse(exchange, 400, "{\"error\":\"missing llm id in path\"}");
+        return;
+      }
+      proxy.deleteLLM(id);
+      writeNoContentResponse(exchange);
     }
   }
 
@@ -264,57 +326,64 @@ public final class HttpServer {
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-      ((ExtendedSpanBuilder) tracer.spanBuilder("POST /goodmem/memories"))
+      String method = exchange.getRequestMethod();
+      ((ExtendedSpanBuilder) tracer.spanBuilder(method + " /goodmem/memories"))
           .setParentFrom(openTelemetry.getPropagators(), flatHeaders(exchange))
           .setSpanKind(SpanKind.SERVER)
           .startAndRun(
               () -> {
                 Span span = Span.current();
-                span.setAttribute("http.method", "POST");
+                span.setAttribute("http.method", method);
                 span.setAttribute("http.target", "/goodmem/memories");
                 try {
-                  String spaceId = queryParam(exchange, "spaceId");
-                  if (spaceId == null || spaceId.isBlank()) {
-                    writeResponse(exchange, 400, "{\"error\":\"missing spaceId query param\"}");
-                    return;
-                  }
-                  byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
-                  if (bodyBytes.length == 0) {
-                    writeResponse(exchange, 400, "{\"error\":\"request body is empty\"}");
-                    return;
-                  }
-                  String contentTypeHeader = exchange.getRequestHeaders().getFirst("Content-Type");
-                  String memoryId;
-                  if (contentTypeHeader != null && contentTypeHeader.startsWith("application/json")) {
-                    JsonNode body = JSON.readTree(bodyBytes);
-                    String b64 = body.path("originalContentB64").asText(null);
-                    String mimeType = body.path("contentType").asText("application/octet-stream");
-                    if (b64 != null && !b64.isBlank()) {
-                      byte[] content = java.util.Base64.getDecoder().decode(b64);
-                      memoryId = proxy.createMemoryBinary(spaceId, content, mimeType);
-                    } else {
-                      String text = body.path("originalContent").asText(null);
-                      if (text == null || text.isBlank()) {
-                        writeResponse(
-                            exchange,
-                            400,
-                            "{\"error\":\"body must contain originalContent or originalContentB64\"}");
-                        return;
-                      }
-                      memoryId = proxy.createMemory(spaceId, text);
-                    }
+                  if ("POST".equals(method)) {
+                    handlePost(exchange, span);
                   } else {
-                    String text = new String(bodyBytes, StandardCharsets.UTF_8);
-                    memoryId = proxy.createMemory(spaceId, text);
+                    throw new IOException("Method not allowed: " + method);
                   }
-                  span.setAttribute("goodmem.memory.id", memoryId);
-                  writeResponse(
-                      exchange, 201, JSON.writeValueAsString(Map.of("memoryId", memoryId)));
                 } catch (IOException e) {
                   span.setStatus(StatusCode.ERROR, e.getMessage());
                   writeErrorResponse(exchange, 502, e.getMessage());
                 }
               });
+    }
+
+    private void handlePost(HttpExchange exchange, Span span) throws IOException {
+      String spaceId = queryParam(exchange, "spaceId");
+      if (spaceId == null || spaceId.isBlank()) {
+        writeResponse(exchange, 400, "{\"error\":\"missing spaceId query param\"}");
+        return;
+      }
+      byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+      if (bodyBytes.length == 0) {
+        writeResponse(exchange, 400, "{\"error\":\"request body is empty\"}");
+        return;
+      }
+      String contentTypeHeader = exchange.getRequestHeaders().getFirst("Content-Type");
+      String memoryId;
+      if (contentTypeHeader != null && contentTypeHeader.startsWith("application/json")) {
+        JsonNode body = JSON.readTree(bodyBytes);
+        String b64 = body.path("originalContentB64").asText(null);
+        String mimeType = body.path("contentType").asText("application/octet-stream");
+        if (b64 != null && !b64.isBlank()) {
+          byte[] content = java.util.Base64.getDecoder().decode(b64);
+          memoryId = proxy.createMemoryBinary(spaceId, content, mimeType);
+        } else {
+          String text = body.path("originalContent").asText(null);
+          if (text == null || text.isBlank()) {
+            writeResponse(
+                exchange, 400,
+                "{\"error\":\"body must contain originalContent or originalContentB64\"}");
+            return;
+          }
+          memoryId = proxy.createMemory(spaceId, text);
+        }
+      } else {
+        String text = new String(bodyBytes, StandardCharsets.UTF_8);
+        memoryId = proxy.createMemory(spaceId, text);
+      }
+      span.setAttribute("goodmem.memory.id", memoryId);
+      writeResponse(exchange, 201, JSON.writeValueAsString(Map.of("memoryId", memoryId)));
     }
   }
 
@@ -333,40 +402,63 @@ public final class HttpServer {
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-      ((ExtendedSpanBuilder) tracer.spanBuilder("GET /goodmem/memories/retrieve"))
+      String method = exchange.getRequestMethod();
+      ((ExtendedSpanBuilder) tracer.spanBuilder(method + " /goodmem/memories/retrieve"))
           .setParentFrom(openTelemetry.getPropagators(), flatHeaders(exchange))
           .setSpanKind(SpanKind.SERVER)
           .startAndRun(
               () -> {
                 Span span = Span.current();
-                span.setAttribute("http.method", "GET");
+                span.setAttribute("http.method", method);
                 span.setAttribute("http.target", "/goodmem/memories/retrieve");
                 try {
-                  String spaceId = queryParam(exchange, "spaceId");
-                  String query = queryParam(exchange, "q");
-                  if (spaceId == null || spaceId.isBlank()) {
-                    writeResponse(exchange, 400, "{\"error\":\"missing spaceId query param\"}");
-                    return;
+                  if ("GET".equals(method)) {
+                    handleGet(exchange, span);
+                  } else {
+                    throw new IOException("Method not allowed: " + method);
                   }
-                  if (query == null || query.isBlank()) {
-                    writeResponse(exchange, 400, "{\"error\":\"missing q query param\"}");
-                    return;
-                  }
-                  span.setAttribute("goodmem.retrieve.query", query);
-                  span.setAttribute("goodmem.retrieve.space_id", spaceId);
-                  String results = proxy.search(spaceId, query);
-                  writeResponse(exchange, 200, results);
                 } catch (IOException e) {
                   span.setStatus(StatusCode.ERROR, e.getMessage());
                   writeErrorResponse(exchange, 502, e.getMessage());
                 }
               });
     }
+
+    private void handleGet(HttpExchange exchange, Span span) throws IOException {
+      String spaceId = queryParam(exchange, "spaceId");
+      String query = queryParam(exchange, "q");
+      if (spaceId == null || spaceId.isBlank()) {
+        writeResponse(exchange, 400, "{\"error\":\"missing spaceId query param\"}");
+        return;
+      }
+      if (query == null || query.isBlank()) {
+        writeResponse(exchange, 400, "{\"error\":\"missing q query param\"}");
+        return;
+      }
+      span.setAttribute("goodmem.retrieve.query", query);
+      span.setAttribute("goodmem.retrieve.space_id", spaceId);
+      String results = proxy.search(spaceId, query);
+      writeResponse(exchange, 200, results);
+    }
   }
 
   // ---------------------------------------------------------------------------
   //  Utility helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * Returns the path segment after {@code prefix}, or {@code null} if the request URI does not
+   * start with {@code prefix} or the trailing segment is blank.
+   *
+   * <p>Example: prefix {@code "/goodmem/embedders/"}, URI {@code "/goodmem/embedders/abc-123"}
+   * → {@code "abc-123"}.
+   */
+  private static String trailingPathSegment(HttpExchange exchange, String prefix) {
+    String path = exchange.getRequestURI().getPath();
+    if (!path.startsWith(prefix)) return null;
+    String segment = path.substring(prefix.length());
+    return segment.isBlank() ? null : segment;
+  }
 
   /** Flattens multi-value headers to a single-value map for OTel propagator extraction. */
   private static Map<String, String> flatHeaders(HttpExchange exchange) {
@@ -398,6 +490,12 @@ public final class HttpServer {
     }
     System.out.printf(
         "Served %s %s → %d%n", exchange.getRequestMethod(), exchange.getRequestURI(), status);
+  }
+
+  private static void writeNoContentResponse(HttpExchange exchange) throws IOException {
+    exchange.sendResponseHeaders(204, -1);
+    System.out.printf(
+        "Served %s %s → 204%n", exchange.getRequestMethod(), exchange.getRequestURI());
   }
 
   private static void writeErrorResponse(HttpExchange exchange, int status, String message)

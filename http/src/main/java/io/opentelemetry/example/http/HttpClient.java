@@ -189,13 +189,15 @@ public final class HttpClient {
   GoodmemIds runGoodmemCreateWorkflow() {
     Span workflowSpan =
         tracer.spanBuilder("goodmem-create-workflow").setSpanKind(SpanKind.CLIENT).startSpan();
+    String embedderId = null;
+    String spaceId = null;
     try (Scope ignored = workflowSpan.makeCurrent()) {
 
       // Step 1 – POST /goodmem/embedders  →  GoodMem POST /v1/embedders
       System.out.println("[workflow] Step 1 - create embedder");
       String embedderBody = callPost("/goodmem/embedders", "", workflowSpan);
       if (embedderBody == null) return null;
-      String embedderId = JSON.readTree(embedderBody).path("embedderId").asText(null);
+      embedderId = JSON.readTree(embedderBody).path("embedderId").asText(null);
       if (embedderId == null || embedderId.isBlank()) {
         fail(workflowSpan, "createEmbedder response missing embedderId: " + embedderBody);
         return null;
@@ -208,10 +210,16 @@ public final class HttpClient {
           "/goodmem/spaces",
           JSON.writeValueAsString(Map.of("embedderId", embedderId)),
           workflowSpan);
-      if (spacesBody == null) return null;
-      String spaceId = JSON.readTree(spacesBody).path("spaceId").asText(null);
+      if (spacesBody == null) {
+        System.out.println("[workflow] rolling back: deleting embedder " + embedderId);
+        callDelete("/goodmem/embedders/" + embedderId, workflowSpan);
+        return null;
+      }
+      spaceId = JSON.readTree(spacesBody).path("spaceId").asText(null);
       if (spaceId == null || spaceId.isBlank()) {
         fail(workflowSpan, "createSpace response missing spaceId: " + spacesBody);
+        System.out.println("[workflow] rolling back: deleting embedder " + embedderId);
+        callDelete("/goodmem/embedders/" + embedderId, workflowSpan);
         return null;
       }
       System.out.println("[workflow] spaceId=" + spaceId);
@@ -220,10 +228,18 @@ public final class HttpClient {
       // Step 3 – POST /goodmem/llms  →  GoodMem POST /v1/llms
       System.out.println("[workflow] Step 3 - create LLM");
       String llmBody = callPost("/goodmem/llms", "", workflowSpan);
-      if (llmBody == null) return null;
+      if (llmBody == null) {
+        System.out.println("[workflow] rolling back: deleting space " + spaceId + " and embedder " + embedderId);
+        callDelete("/goodmem/spaces/" + spaceId, workflowSpan);
+        callDelete("/goodmem/embedders/" + embedderId, workflowSpan);
+        return null;
+      }
       String llmId = JSON.readTree(llmBody).path("llm").path("llmId").asText(null);
       if (llmId == null || llmId.isBlank()) {
         fail(workflowSpan, "createLLM response missing llmId: " + llmBody);
+        System.out.println("[workflow] rolling back: deleting space " + spaceId + " and embedder " + embedderId);
+        callDelete("/goodmem/spaces/" + spaceId, workflowSpan);
+        callDelete("/goodmem/embedders/" + embedderId, workflowSpan);
         return null;
       }
       System.out.println("[workflow] llmId=" + llmId);
@@ -233,8 +249,16 @@ public final class HttpClient {
     } catch (IOException e) {
       workflowSpan.setStatus(StatusCode.ERROR, e.getMessage());
       System.err.println("[workflow] unexpected error: " + e.getMessage());
+      if (spaceId != null) {
+        System.out.println("[workflow] rolling back: deleting space " + spaceId);
+        callDelete("/goodmem/spaces/" + spaceId, workflowSpan);
+      }
+      if (embedderId != null) {
+        System.out.println("[workflow] rolling back: deleting embedder " + embedderId);
+        callDelete("/goodmem/embedders/" + embedderId, workflowSpan);
+      }
       return null;
-    
+
     } finally {
       workflowSpan.end();
     }
@@ -369,6 +393,33 @@ public final class HttpClient {
     } catch (Exception e) {
       span.setStatus(StatusCode.ERROR, e.getMessage());
       throw new IOException(e);
+    } finally {
+      span.end();
+    }
+  }
+
+  /**
+   * Issues {@code DELETE serverUrl+path}, injects W3C trace context. Used for rollback cleanup;
+   * logs failures but does not propagate them (best-effort delete).
+   */
+  private void callDelete(String path, Span parentSpan) {
+    URI uri = URI.create(serverUrl + path);
+    Span span = tracer.spanBuilder("DELETE " + path).setSpanKind(SpanKind.CLIENT).startSpan();
+    try (Scope ignored = span.makeCurrent()) {
+      span.setAttribute(HttpAttributes.HTTP_REQUEST_METHOD, "DELETE");
+      span.setAttribute(UrlAttributes.URL_FULL, uri.toString());
+      HttpURLConnection con = (HttpURLConnection) uri.toURL().openConnection();
+      con.setRequestMethod("DELETE");
+      injectTraceContext(con);
+      int status = con.getResponseCode();
+      span.setAttribute("http.status_code", status);
+      if (status >= 400) {
+        span.setStatus(StatusCode.ERROR, "HTTP " + status);
+        System.err.println("[client] DELETE " + path + " → " + status + " (rollback failed)");
+      }
+    } catch (Exception e) {
+      span.setStatus(StatusCode.ERROR, e.getMessage());
+      System.err.println("[client] DELETE " + path + " failed (rollback): " + e.getMessage());
     } finally {
       span.end();
     }

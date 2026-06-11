@@ -185,6 +185,21 @@ class GoodmemProxy {
     return extractId(post("/v1/memories", body), List.of("memoryId"));
   }
 
+  /** Deletes the embedder with the given UUID. */
+  void deleteEmbedder(String embedderId) throws IOException {
+    delete("/v1/embedders/" + embedderId);
+  }
+
+  /** Deletes the space with the given UUID. */
+  void deleteSpace(String spaceId) throws IOException {
+    delete("/v1/spaces/" + spaceId);
+  }
+
+  /** Deletes the LLM with the given UUID. */
+  void deleteLLM(String llmId) throws IOException {
+    delete("/v1/llms/" + llmId);
+  }
+
   /**
    * Runs a semantic search against the given space.
    *
@@ -228,6 +243,17 @@ class GoodmemProxy {
       HttpURLConnection conn = openConnection("GET", baseUrl + path);
       injectTraceContext(conn);
       return readChecked(conn, span);
+    } finally {
+      span.end();
+    }
+  }
+
+  private void delete(String path) throws IOException {
+    Span span = tracer.spanBuilder("DELETE " + path).setSpanKind(SpanKind.CLIENT).startSpan();
+    try (Scope ignored = span.makeCurrent()) {
+      HttpURLConnection conn = openConnection("DELETE", baseUrl + path);
+      injectTraceContext(conn);
+      readChecked(conn, span);
     } finally {
       span.end();
     }
@@ -279,11 +305,11 @@ class GoodmemProxy {
 
   private static String extractId(String json, List<String> fieldPath) throws IOException {
     JsonNode node = MAPPER.readTree(json);
-    while (!fieldPath.isEmpty()) {
-        node = node.get(fieldPath.removeFirst());
-    }
-    if (node == null || node.isNull()) {
-      throw new IOException("Missing '" + fieldPath + "' in GoodMem response: " + json);
+    for (String field : fieldPath) {
+      node = node.get(field);
+      if (node == null || node.isNull()) {
+        throw new IOException("Missing field '" + field + "' in GoodMem response: " + json);
+      }
     }
     return node.asText();
   }
