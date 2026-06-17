@@ -234,7 +234,7 @@ public final class HttpClient {
         callDelete("/goodmem/embedders/" + embedderId, workflowSpan);
         return null;
       }
-      String llmId = JSON.readTree(llmBody).path("llm").path("llmId").asText(null);
+      String llmId = JSON.readTree(llmBody).path("llmId").asText(null);
       if (llmId == null || llmId.isBlank()) {
         fail(workflowSpan, "createLLM response missing llmId: " + llmBody);
         System.out.println("[workflow] rolling back: deleting space " + spaceId + " and embedder " + embedderId);
@@ -481,11 +481,15 @@ public final class HttpClient {
             System.err.println("[hello] failed: " + e.getMessage());
         }
 
-        GoodmemIds ids = client.runGoodmemCreateWorkflow();
-        if (ids == null) {
-            System.err.println("[createWorkflow] error");
-            return;
-        }
+        // GoodmemIds ids = client.runGoodmemCreateWorkflow();
+        // if (ids == null) {
+        //     System.err.println("[createWorkflow] error");
+        //     return;
+        // }
+        GoodmemIds ids = new GoodmemIds(
+            List.of("019eb8a7-1986-74c1-8985-397275cea5ba") /* Embedder ID(s) */, 
+            List.of("019eb8a7-19c8-7503-9886-35d549279738") /* Space ID(s) */, 
+            List.of("019eb8a7-19fe-73ab-ac00-4b95fb0e298f") /* Language Model ID(s) */);
 
         // Ingest each PDF and run queries,
         // pausing for 15 seconds between papers
