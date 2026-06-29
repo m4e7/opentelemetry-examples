@@ -65,6 +65,8 @@ parent incoming spans to the upstream caller.
 
 ## 2 - Start the Server
 
+### Option A: Default (log spans to stdout)
+
 ```shell
 export GOODMEM_API_KEY=<your-goodmem-api-key>
 export OPENAI_API_KEY=<your-openai-api-key>
@@ -80,6 +82,39 @@ Server ready on http://127.0.0.1:9090
   GoodMem target: http://localhost:8080
 ```
 
+OTel spans are logged to stdout via `LabeledLoggingSpanExporter`. Verify that GoodMem SERVER
+spans appear with a `parentSpanId` matching the example server's CLIENT span — confirming
+end-to-end trace-context propagation.
+
+### Option B: Export to Jaeger
+
+To export spans to a Jaeger all-in-one collector (useful for visual trace inspection):
+
+1. Start Jaeger all-in-one:
+   ```shell
+   docker run --rm -it --name jaeger \
+     -e COLLECTOR_OTLP_ENABLED=true \
+     -p 4317:4317 \
+     -p 16686:16686 \
+     jaegertracing/all-in-one:latest
+   ```
+
+2. Start the server with OTLP export enabled:
+   ```shell
+   export GOODMEM_API_KEY=<your-goodmem-api-key>
+   export OPENAI_API_KEY=<your-openai-api-key>
+   export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+   export OTEL_SERVICE_NAME=http-example  # optional
+   
+   java -cp ./build/libs/opentelemetry-examples-http-0.1.0-SNAPSHOT-all.jar \
+        io.opentelemetry.example.http.HttpServer
+   ```
+
+3. View traces in the Jaeger UI: <http://localhost:16686>
+
+Alternatively, use the GoodMem Jaeger overlay to run both GoodMem and Jaeger together in
+Docker Compose. See `~/dev/goodmem/docker-compose.jaeger.yml` for setup details.
+
 ## 3 - Start the Client
 
 ```shell
@@ -87,6 +122,9 @@ java -cp ./build/libs/opentelemetry-examples-http-0.1.0-SNAPSHOT-all.jar \
      io.opentelemetry.example.http.HttpClient
 ```
 
-The client runs the GoodMem workflow once and then repeats every 30 seconds. OTel spans are logged
-to stdout via `LoggingSpanExporter`. Verify that GoodMem SERVER spans appear with a `parentSpanId`
-matching the example server's CLIENT span — confirming end-to-end trace-context propagation.
+The client runs the GoodMem workflow once and then repeats every 30 seconds.
+
+- **Option A (stdout logging):** Spans are logged to stdout. Parent-child relationships can be
+  verified by comparing `parentSpanId` values across log lines.
+- **Option B (Jaeger export):** Spans appear in the Jaeger UI with full visualization of the
+  trace tree, spans, events, and attributes.
