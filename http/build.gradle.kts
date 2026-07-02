@@ -1,5 +1,6 @@
 plugins {
     id("java")
+    id("com.gradleup.shadow")
 }
 
 description = "OpenTelemetry Examples for HTTP"
@@ -9,6 +10,13 @@ java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(17))
     }
+}
+
+// Configure shadow plugin to merge all dependencies into a single jar
+// The shadowJar task produces an uber jar with all dependencies included
+tasks.shadowJar {
+    archiveBaseName.set("opentelemetry-examples-http")
+    archiveVersion.set("0.1.0-SNAPSHOT")
 }
 
 dependencies {
