@@ -1,5 +1,6 @@
 plugins {
     id("java")
+    id("com.gradleup.shadow")
 }
 
 description = "OpenTelemetry Examples for HTTP"
@@ -11,10 +12,18 @@ java {
     }
 }
 
+// Configure shadow plugin to merge all dependencies into a single jar
+// The shadowJar task produces an uber jar with all dependencies included
+tasks.shadowJar {
+    archiveBaseName.set("opentelemetry-examples-http")
+    archiveVersion.set("0.1.0-SNAPSHOT")
+}
+
 dependencies {
     implementation("io.opentelemetry:opentelemetry-api")
     implementation("io.opentelemetry:opentelemetry-sdk")
     implementation("io.opentelemetry:opentelemetry-exporter-logging")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
 
     //alpha modules
     implementation("io.opentelemetry.semconv:opentelemetry-semconv")
